@@ -1,0 +1,262 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum ShopStatus {
+  active
+  paused
+}
+
+enum ProductStatus {
+  draft
+  active
+}
+
+enum OrderStatus {
+  paid
+  fulfilled
+  cancelled
+  archived
+}
+
+enum IntegrationType {
+  stripe
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
+  createdAt    DateTime @default(now())
+  lastLoginAt  DateTime?
+
+  shops        Shop[]
+
+  // NextAuth relations
+  accounts     Account[]
+  sessions     Session[]
+}
+
+model Shop {
+  id         String     @id @default(cuid())
+  ownerId    String
+  handle     String     @unique
+  name       String
+  status     ShopStatus @default(active)
+  currency   String
+  locale     String
+  themeJson  Json?
+  createdAt  DateTime   @default(now())
+
+  owner        User       @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  products     Product[]
+  orders       Order[]
+  integrations Integration[]
+  analytics    AnalyticsEvent[]
+  pages        Page[]
+  formSubmissions FormSubmission[]
+
+  @@index([ownerId])
+}
+
+model Product {
+  id              String        @id @default(cuid())
+  shopId          String
+  title           String
+  description     String
+  priceCents      Int
+  compareAtCents  Int?
+  currency        String
+  status          ProductStatus @default(draft)
+  skuBase         String?
+  slug            String
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  shop        Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  media       ProductMedia[]
+  variants    Variant[]
+  orderItems  OrderItem[]
+
+  @@index([shopId])
+  @@unique([shopId, slug])
+}
+
+model ProductMedia {
+  id         String  @id @default(cuid())
+  productId  String
+  url        String
+  alt        String
+  position   Int
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+}
+
+model Variant {
+  id               String  @id @default(cuid())
+  productId        String
+  name             String
+  sku              String
+  priceDeltaCents  Int?
+  stockQty         Int?
+  trackStock       Boolean @default(false)
+
+  product    Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orderItems OrderItem[]
+
+  @@index([productId])
+}
+
+model Order {
+  id                     String      @id @default(cuid())
+  shopId                 String
+  status                 OrderStatus
+  subtotalCents          Int
+  shippingCents          Int        @default(0)
+  taxCents               Int        @default(0)
+  totalCents             Int
+  currency               String
+  customerEmail          String
+  customerName           String?
+  addressJson            Json?
+  stripePaymentIntentId  String
+  createdAt              DateTime    @default(now())
+
+  shop    Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  items   OrderItem[]
+
+  @@index([shopId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id              String  @id @default(cuid())
+  orderId         String
+  productId       String?
+  variantId       String?
+  qty             Int
+  unitPriceCents  Int
+  totalCents      Int
+  snapshotJson    Json
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id])
+  variant Variant? @relation(fields: [variantId], references: [id])
+
+  @@index([orderId])
+  @@index([productId])
+  @@index([variantId])
+}
+
+model Integration {
+  id                 String          @id @default(cuid())
+  shopId             String
+  type               IntegrationType
+  externalAccountId  String
+  onboardingStatus   String
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@unique([type, shopId])
+  @@index([externalAccountId])
+}
+
+model AnalyticsEvent {
+  id         String   @id @default(cuid())
+  shopId     String
+  type       String
+  metadataJson Json?
+  createdAt  DateTime @default(now())
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId])
+  @@index([createdAt])
+}
+
+// NextAuth standard models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+enum PageType {
+  main
+  cart
+  checkout
+  thankyou
+  custom
+}
+
+model Page {
+  id         String   @id @default(cuid())
+  shopId     String
+  type       PageType @default(custom)
+  title      String
+  slug       String
+  sectionsJson Json
+  metadataJson Json? @default("{}")
+  isPublished Boolean @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@unique([shopId, slug])
+  @@index([shopId])
+}
+
+model FormSubmission {
+  id         String   @id @default(cuid())
+  shopId     String
+  pageId     String?
+  sectionId  String?
+  dataJson   Json
+  createdAt  DateTime @default(now())
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId])
+  @@index([createdAt])
+}
+
